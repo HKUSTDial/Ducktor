@@ -636,6 +636,7 @@ test('checkpoint: a log that cannot be opened does not change the decision', () 
   const data = project();
   const cp = path.join(data, 'checkpoint');
   fs.mkdirSync(cp, { recursive: true, mode: 0o700 });
+  assert.equal(fs.statSync(cp).mode & 0o777, 0o700);
   fs.writeFileSync(path.join(cp, 'LOG'), '');
   fs.symlinkSync('/dev/null', path.join(cp, 'log.txt'));
   assert.equal(checkpointRun(editInput(dir, path.join(dir, 'plan.md')), data).permissionDecision, 'deny');
@@ -647,6 +648,7 @@ test('checkpoint: a symlinked turn record is not followed; pruning keeps LOG', (
   const data = project();
   const cp = path.join(data, 'checkpoint');
   fs.mkdirSync(cp, { recursive: true, mode: 0o700 });
+  assert.equal(fs.statSync(cp).mode & 0o777, 0o700);
   fs.symlinkSync(path.join(data, 'target'), path.join(cp, 's1--p1'));
   // The name exists (as a link): treated as already refused, edit let through, link target not created.
   assert.equal(checkpointRun(editInput(dir, path.join(dir, 'plan.md')), data), null);

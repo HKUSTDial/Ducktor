@@ -9,7 +9,7 @@
 hooks/  bin/duck.js     开场注入、读插件文件和追加记录的放行、改稿前的检查（Node，不装依赖）
 rules/                  常驻规则、命令模板、命令表
 skills/                 14 条命令
-library/                Supervisor-Skills 的 10 个原技能（上游提交 4c71810），原样存放
+library/                Supervisor-Skills 的 10 个原技能（上游提交 30759eb），原样存放
 handbook/               科研导师手册的文字版（zh、en）
 cards/                  经验卡片 23 张，每张写明道理和出处；MENTORS.md 是名家文章索引
 scripts/  tests/        生成、同步上游、测试
@@ -126,4 +126,4 @@ on 和 quiet 下，平时干活（不敲命令）开始一段实质性的工作�
 
 ## 仓库的历史从哪来
 
-仓库从 Supervisor-Skills 的提交 c243997（2026-07-01）分出来，上游到那时为止的提交历史和作者都保留在本仓库的历史里。插件用的技能和手册取自上游后来的 4c71810（2026-11-20），见 `library/README.md`。
+仓库从 Supervisor-Skills 的提交 c243997（2026-07-01）分出来，上游到那时为止的提交历史和作者都保留在本仓库的历史里。插件用的技能和手册取自上游后来的 30759eb（2026-12-16），见 `library/README.md`。

@@ -109,6 +109,8 @@ Ducktor stores what you learn as plain-text Markdown in the `.duck/` folder of t
 
 All records are standard Markdown files. You can commit them to Git together with your paper and code (when your advisor asks in a group meeting "why did you design the experiment this way", you can trace it back at any time). If you do not want them in the repository, add `.duck/` to `.git/info/exclude`.
 
+When the project has `.duck/skills/core.md` (the copy of the rules that `/duck-skill edit rules` writes) and the switch is on or quiet, Ducktor uses it in place of the plugin's own [`rules/core.md`](../rules/core.md); if the copy has no 「每次都照做」 (do every time) or 「怎么讲」 (how to explain) section, Ducktor adds the plugin's version of that section. `.duck/` can be committed with the repository, so before you open a project someone else gave you, check its `.duck/`.
+
 ### 4. A traceable mentor knowledge base (no lectures from thin air)
 
 To avoid the empty "correct but useless" talk of large models, when Ducktor explains a method, it draws only on the four sources below. In the conversation it turns them into experience; the sources go into the report or into the notebook line, and it gives them when you ask. If nothing fits, it says the point is the AI's own judgment:

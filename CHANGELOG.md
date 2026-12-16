@@ -2,6 +2,25 @@
 
 每一版对用户有什么变化，更新以后要做什么。最新的在最上面。
 
+## 0.2.6（2026-12-16）
+
+这一版只把 `library/` 跟上游 Supervisor-Skills 同步到 30759eb（2026-12-16）。到这个提交为止，上游修了它的 issue 18（原技能里过时的名字和编号，以及没有被指到的 reference 文件）。插件的常驻规则、命令和 hook 都没有改。这一版没有用真模型重测（docs/testing.md「0.2.6 发版前」）。
+
+更新以后要做的：
+
+- Claude Code：`claude plugin marketplace update ducktor`，再 `claude plugin update duck@ducktor`，然后开新会话。
+- Codex：`codex plugin marketplace upgrade ducktor`，再 `codex plugin add duck@ducktor`，然后开新会话。两条 hook 没有改，不用重新信任。
+
+变了什么（都在 `library/` 里，命令照新的原技能做）：
+
+- `/duck-outline` 用的 benchmark-paper-template：reference 文件里不再把 bench-gap-analysis、bench-design 这类名字当成技能来调（没有这些技能），改成指向对应的 reference 文件，或者去掉这个标签；orchestrator-notes.md 标成历史记录。SKILL.md 里的论文骨架和手册 3.4、references/paper-structure.md 对齐：原来的编号错一位，也没有 Conclusion；现在是 §2 The Proposed Benchmark（2.1 设计目标和任务范围，2.2 构建流程，2.3 benchmark 特点）、§3 专用模型或配套方法（可选）、§4 实验、§5 讨论、§6 相关工作、§7 结论。设计目标 G3、G4 改成和手册一样的可扩展性和质量。开头说 reference 文件有七个，实际列了八个；现在不写个数，改成指向文末的 References 列表。
+- `/duck-idea`（idea-evaluator）、`/duck-intro`（intro-drafter）、`/duck-outline` 用的 tech-paper-template：SKILL.md 在对应的步骤里指向以前没有被提到的 reference 文件（idea-evaluator 的四个单项原则文件、paradigm-examples.md 和 worked-examples.md；另两个技能的 worked-examples.md）。三个 worked-examples.md 写明是示意，论文的事实以手册里的案例剖析为准；idea-evaluator、intro-drafter 的例子不再说和现在的输出格式一致。
+- `/duck-write`（paper-writer）：第 4 阶段指向它自带的 section-conventions.md、academic-phrasebank.md、ai-tone-guardrails.md 三个文件，以前只有别的技能提到它们。
+
+已知问题：这次新被 SKILL.md 指到的 4 个 reference 文件（三个 worked-examples.md 和 idea-evaluator 的 paradigm-examples.md）里写的手册路径是上游的写法（`handbook/06_Case_Studies/…`、`handbook/02_Idea_Generation/…`）。在 Ducktor 里，手册在 `handbook/zh/` 和 `handbook/en/` 下，AI 照原路径读不到这几份手册文件。这个对应关系还没有写进常驻规则。
+
+另外，12-16 README 和 docs/how-it-works.md 补了一条说明：项目里有 `.duck/skills/core.md`（`/duck-skill edit rules` 写的规则副本）、开关是 on 或 quiet 时，Ducktor 用它替换插件自带的 rules/core.md，副本里缺「每次都照做」或「怎么讲」一节时补上插件原版的这一节。`.duck/` 可以随仓库提交，打开别人给的项目前，先看一下里面的 `.duck/`。这是 0.2.5 就有的行为，这一版没有改。
+
 ## 0.2.5（2026-11-25）
 
 这一版只修 Codex 里的一个问题（issue #1 排查时查出）。Codex 0.172.0 默认只把每条 hook 输出的约 2,500 token 交给模型，多出的部分另存成文件，模型只看到开头和结尾。0.2.4 开场注入的常驻规则约 3,600 到 3,700 token（随 config.md 和插件路径变），中间一段被截掉：「每次都照做」的最后几条（这类我懂了、回复写短、新会话、工具报错），「怎么讲」整节，以及「平时这样做」的第 1 条（先问）和第 2 条（讲为什么）的主体。开启了 Ducktor 的项目里，不敲命令的轮次因此少了这几条规则；敲命令的那一轮，命令文件自带讲法和收尾步骤，基本不受影响。这一版把开场那条 hook 注入的长度上限调高到 5,000 token（`additionalContextLimit: 5000`），Codex 把整段常驻规则交给模型。Claude Code 不认这个字段，照常注入（在 2.1.332 上试过）。

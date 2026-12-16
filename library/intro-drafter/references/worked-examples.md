@@ -5,8 +5,8 @@
 > the output. The delivered product is six paragraphs of flowing prose,
 > with no labels, no "Paragraph 1: Background" headings, and no bulleted
 > lists of limitations or challenges. Use these examples to understand what
-> a strong logical chain looks like, then realise it as prose. (They double
-> as the target format for the explicit outline mode.)
+> a strong logical chain looks like, then realise it as prose. (They also
+> show the paragraph plan used in the explicit outline mode.)
 
 ## Table of contents
 
@@ -20,8 +20,9 @@
 
 Each example below reverse-engineers a published Introduction into the
 six-paragraph plan that should sit in your head before drafting. The plans
-are faithful to the published papers, with some writing points paraphrased.
-Sources are `handbook/06_Case_Studies/6.1`, `6.2`, and `6.3`.
+are illustrative. Details may differ from the handbook case studies; for
+facts about the papers, the handbook governs. Sources are
+`handbook/06_Case_Studies/6.1`, `6.2`, and `6.3`.
 
 The purpose is to show the level of structural clarity you should have
 internally before writing prose. The published Introductions themselves

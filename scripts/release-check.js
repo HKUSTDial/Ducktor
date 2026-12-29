@@ -14,8 +14,8 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 // What an installed copy runs on. README, docs, tests, evals and media need no release.
-const SHIPPED = ['AGENTS.md', 'bin', 'cards', 'gemini-extension.json', 'handbook', 'hooks', 'library', 'rules', 'skills',
-  '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.cursor-plugin/plugin.json'];
+const SHIPPED = ['AGENTS.md', 'bin', 'cards', 'gemini-extension.json', 'handbook', 'hooks', 'hooks.json', 'library', 'rules', 'skills',
+  '.antigravity-plugin/plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.cursor-plugin/plugin.json'];
 
 // True when version a (x.y.z) is lower than b. Versions that are not x.y.z are not compared.
 function lower(a, b) {

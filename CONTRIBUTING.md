@@ -32,6 +32,6 @@
 
 ## 发版（维护者）
 
-1. 改版本号：`.claude-plugin/plugin.json`、`.codex-plugin/plugin.json`、`.cursor-plugin/plugin.json`、`gemini-extension.json` 和 `package.json` 一起改，`npm test` 会查它们一致。Claude Code 按版本号判断有没有更新：插件文件变了、版本号没变，装过的人拿不到新版。有了上一版的 `duck--v` 标签以后，`npm run check` 会查出这种情况；版本号比上一版低，也会报错。
+1. 改版本号：`.antigravity-plugin/plugin.json`、`.claude-plugin/plugin.json`、`.codex-plugin/plugin.json`、`.cursor-plugin/plugin.json`、`gemini-extension.json` 和 `package.json` 一起改，`npm test` 会查它们一致。Claude Code 按版本号判断有没有更新：插件文件变了、版本号没变，装过的人拿不到新版。有了上一版的 `duck--v` 标签以后，`npm run check` 会查出这种情况；版本号比上一版低，也会报错。
 2. 在 `CHANGELOG.md` 最上面加这一版：对用户有什么变化，更新以后要做什么（比如 Codex 要重新信任 hook）。没有这一版的标题，`npm test` 会报错。
 3. 改动合进 main 以后，在 main 的那个提交上，先 `claude plugin tag --dry-run` 看一眼，再 `claude plugin tag --push`，打出并推送 `duck--v版本号` 的标签。

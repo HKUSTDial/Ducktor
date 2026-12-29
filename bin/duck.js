@@ -579,12 +579,12 @@ function checkpoint(input) {
 // Antigravity (AGY) host adapters. AGY sends camelCase protojson payloads on stdin and
 // strictly validates stdout (SessionStart -> injectSteps; PreToolUse -> decision/reason).
 
-const AGY_LOG_PATH = String.raw`(?:"[^"]*\.duck[/\\](?:notebook|decisions)\.md"|'[^']*\.duck[/\\](?:notebook|decisions)\.md'|[^\s"'|;&<>]*\.duck[/\\](?:notebook|decisions)\.md(?=$|[\s|;&)]))`;
+const AGY_LOG_PATH = String.raw`(?:"[^"]*\.duck[/\\](?:notebook|decisions)\.md"|'[^']*\.duck[/\\](?:notebook|decisions)\.md'|(?:\\\s|[^\s"'|;&<>])*\.duck[/\\](?:notebook|decisions)\.md(?=$|[\s|;&)]))`;
 const AGY_SHELL_LOG_WRITE = new RegExp([
   String.raw`>>?\|?\s*${AGY_LOG_PATH}`,
   String.raw`\btee\b[^|;&]*?\s${AGY_LOG_PATH}`,
   String.raw`\b(?:sed|perl)\b[^|;&]*?\s(?:-[a-zA-Z]*i\S*|--in-place\S*)[^|;&]*?\s${AGY_LOG_PATH}`,
-  String.raw`\b(?:Out-File|Set-Content|Add-Content)\b[^|;&]*?\s${AGY_LOG_PATH}`,
+  String.raw`\b(?:Out-File|Set-Content|Add-Content|Tee-Object)\b[^|;&]*?[\s:]${AGY_LOG_PATH}`,
 ].join('|'), 'i');
 
 function emitAgyDecision(decision, reason) {
@@ -612,13 +612,25 @@ function onlyAddsAgy(toolName, args, target, stat) {
   if (toolName === 'edit_file') {
     const edits = Array.isArray(args.Edits) ? args.Edits : [{ Target: args.Target, Replacement: args.Replacement }];
     if (edits.length === 0) return false;
-    let result = old.toString('utf8');
+    const oldText = old.toString('utf8');
+    const spans = [];
     for (const e of edits) {
       if (!e || typeof e.Target !== 'string' || typeof e.Replacement !== 'string' || e.Target === '') return false;
-      const at = result.indexOf(e.Target);
-      if (at < 0 || result.indexOf(e.Target, at + 1) >= 0) return false;
-      result = result.slice(0, at) + e.Replacement + result.slice(at + e.Target.length);
+      const at = oldText.indexOf(e.Target);
+      if (at < 0 || oldText.indexOf(e.Target, at + 1) >= 0) return false;
+      spans.push({ start: at, end: at + e.Target.length, replacement: e.Replacement });
     }
+    spans.sort((a, b) => a.start - b.start);
+    for (let i = 1; i < spans.length; i += 1) {
+      if (spans[i].start < spans[i - 1].end) return false;
+    }
+    let result = '';
+    let cursor = 0;
+    for (const s of spans) {
+      result += oldText.slice(cursor, s.start) + s.replacement;
+      cursor = s.end;
+    }
+    result += oldText.slice(cursor);
     return hasNewlineBoundary(old, Buffer.from(result, 'utf8'));
   }
   return false;
@@ -666,9 +678,12 @@ function agyTurnId(input) {
     if (tail !== null) {
       for (const line of tail.split('\n')) {
         if (!line.trim()) continue;
-        if (/"type"\s*:\s*"(?:USER_INPUT|user|user_message)"|"role"\s*:\s*"user"|"userInput"\s*:|"userMessage"\s*:/.test(line)) {
-          count += 1;
-        }
+        try {
+          const ev = JSON.parse(line);
+          if (ev && typeof ev === 'object' && (ev.type === 'USER_INPUT' || ev.type === 'user' || ev.type === 'user_message' || ev.role === 'user')) {
+            count += 1;
+          }
+        } catch (err) { /* ignore partial or non-JSON lines */ }
       }
     }
   }
@@ -731,7 +746,11 @@ function agyPreTool(input = readInput()) {
   const cwd = typeof input.cwd === 'string' ? input.cwd : '';
 
   if (toolName === 'read_file') {
-    if (insideRoot(args.Path)) emitAgyDecision('allow', 'Ducktor reads its own plugin files');
+    if (typeof args.Path !== 'string' || !args.Path) return;
+    const base = cwd || project;
+    if (!path.isAbsolute(args.Path) && !base) return;
+    const target = path.isAbsolute(args.Path) ? args.Path : path.resolve(base, args.Path);
+    if (insideRoot(target)) emitAgyDecision('allow', 'Ducktor reads its own plugin files');
     return;
   }
   if (toolName === 'run_command') {

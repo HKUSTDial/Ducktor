@@ -83,11 +83,14 @@ test('manifests parse, agree on name and version, and point at real files', () =
   const claude = json('.claude-plugin/plugin.json');
   const codex = json('.codex-plugin/plugin.json');
   const cursor = json('.cursor-plugin/plugin.json');
+  const agy = json('.antigravity-plugin/plugin.json');
   const gemini = json('gemini-extension.json');
   const pkg = json('package.json');
-  for (const m of [codex, cursor, gemini]) assert.equal(m.name, claude.name);
-  for (const m of [codex, cursor, gemini, pkg]) assert.equal(m.version, claude.version);
+  for (const m of [codex, cursor, agy, gemini]) assert.equal(m.name, claude.name);
+  for (const m of [codex, cursor, agy, gemini, pkg]) assert.equal(m.version, claude.version);
   for (const m of [claude, codex, cursor]) assert.ok(fs.existsSync(path.join(ROOT, m.hooks)), m.hooks);
+  assert.ok(fs.existsSync(path.join(ROOT, agy.logo)), agy.logo);
+  assert.ok(fs.existsSync(path.join(ROOT, 'hooks.json')));
   assert.ok(fs.existsSync(path.join(ROOT, gemini.contextFileName)));
   assert.equal(json('.claude-plugin/marketplace.json').plugins[0].name, claude.name);
   assert.equal(json('.agents/plugins/marketplace.json').plugins[0].name, codex.name);
@@ -104,11 +107,20 @@ test('hook commands use no shell syntax that differs between sh, PowerShell and 
       for (const hook of entry.hooks) assert.doesNotMatch(hook.command, /[$%^!&`]|\$\{/, hook.command);
     }
   }
+  for (const spec of Object.values(json('hooks.json'))) {
+    for (const [ev, entries] of Object.entries(spec)) {
+      if (ev === 'enabled') continue;
+      for (const entry of entries) {
+        const list = Array.isArray(entry.hooks) ? entry.hooks : [entry];
+        for (const hook of list) assert.doesNotMatch(hook.command, /[$%^!&`]|\$\{/, hook.command);
+      }
+    }
+  }
 });
 
 test('our own text has no em-dash', () => {
   // LICENSES/ holds upstream legal texts as published; only its README is ours.
-  const ours = ['README.md', 'INSTALL.md', 'AGENTS.md', 'LICENSE', 'LICENSES/README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'i18n', '.github', 'rules', 'skills', 'cards', 'bin', 'hooks', 'scripts', 'tests', 'docs'];
+  const ours = ['README.md', 'INSTALL.md', 'AGENTS.md', 'LICENSE', 'LICENSES/README.md', 'CHANGELOG.md', 'CONTRIBUTING.md', 'hooks.json', '.antigravity-plugin', 'i18n', '.github', 'rules', 'skills', 'cards', 'bin', 'hooks', 'scripts', 'tests', 'docs'];
   const skip = [/^docs\/(design|research)\//, /^tests\/fixtures\//];
   const hits = [];
   const visit = (rel) => {

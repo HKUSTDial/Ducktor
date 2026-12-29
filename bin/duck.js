@@ -147,13 +147,13 @@ function buildContext(project) {
   return parts.join('\n\n');
 }
 
-function sessionStart() {
-  const input = readInput();
-  // Claude Code sets CLAUDE_PROJECT_DIR; Claude Code and Codex send cwd; Cursor sends workspace_roots.
+function sessionStart(input = readInput()) {
+  // Claude Code sets CLAUDE_PROJECT_DIR; AGY sends workspacePaths; Claude Code and Codex send cwd; Cursor sends workspace_roots.
+  const agyRoots = Array.isArray(input.workspacePaths) ? input.workspacePaths : [];
   const roots = Array.isArray(input.workspace_roots) ? input.workspace_roots : [];
   // Claude Code's project root first: after `cd paper` the hook input's cwd moves, and a
   // hook rerun on compact, clear or resume would read paper/.duck/ instead.
-  const project = [process.env.CLAUDE_PROJECT_DIR, input.cwd, roots[0]]
+  const project = [process.env.CLAUDE_PROJECT_DIR, agyRoots[0], input.cwd, roots[0]]
     .find((p) => typeof p === 'string' && p);
   return buildContext(project || process.cwd());
 }
@@ -403,10 +403,12 @@ function checkpointDecision(facts) {
   return 'claim';
 }
 
-// Where the turn records and the test log live. CLAUDE_PLUGIN_DATA when the host sets it
-// (Claude Code and Codex); otherwise $XDG_STATE_HOME/ducktor, or ~/.local/state/ducktor.
+// Where the turn records and the test log live. CLAUDE_PLUGIN_DATA (Claude Code and Codex)
+// or PLUGIN_DATA (Antigravity) when the host sets it; otherwise $XDG_STATE_HOME/ducktor,
+// or ~/.local/state/ducktor.
 function checkpointDir(env = process.env) {
   if (env.CLAUDE_PLUGIN_DATA) return path.join(env.CLAUDE_PLUGIN_DATA, 'checkpoint');
+  if (env.PLUGIN_DATA) return path.join(env.PLUGIN_DATA, 'checkpoint');
   const state = env.XDG_STATE_HOME || path.join(env.HOME || require('os').homedir(), '.local', 'state');
   return path.join(state, 'ducktor', 'checkpoint');
 }
@@ -418,8 +420,9 @@ function claimTurn(dir, key, content = '') {
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     // A folder another user made, or one others can write to, could be used to fake records.
+    // Windows NTFS directories report POSIX mode bits as 0o777, so the mode mask applies on POSIX only.
     const stat = fs.lstatSync(dir);
-    if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()) || (stat.mode & 0o077) !== 0) return 'error';
+    if (!stat.isDirectory() || (process.getuid && stat.uid !== process.getuid()) || (process.platform !== 'win32' && (stat.mode & 0o077) !== 0)) return 'error';
     const c = fs.constants;
     let fd;
     try {
@@ -572,7 +575,189 @@ function checkpoint(input) {
   return true;
 }
 
+// ---------------------------------------------------------------------------------------
+// Antigravity (AGY) host adapters. AGY sends camelCase protojson payloads on stdin and
+// strictly validates stdout (SessionStart -> injectSteps; PreToolUse -> decision/reason).
+
+const AGY_LOG_PATH = String.raw`(?:"[^"]*\.duck[/\\](?:notebook|decisions)\.md"|'[^']*\.duck[/\\](?:notebook|decisions)\.md'|[^\s"'|;&<>]*\.duck[/\\](?:notebook|decisions)\.md(?=$|[\s|;&)]))`;
+const AGY_SHELL_LOG_WRITE = new RegExp([
+  String.raw`>>?\|?\s*${AGY_LOG_PATH}`,
+  String.raw`\btee\b[^|;&]*?\s${AGY_LOG_PATH}`,
+  String.raw`\b(?:sed|perl)\b[^|;&]*?\s(?:-[a-zA-Z]*i\S*|--in-place\S*)[^|;&]*?\s${AGY_LOG_PATH}`,
+  String.raw`\b(?:Out-File|Set-Content|Add-Content)\b[^|;&]*?\s${AGY_LOG_PATH}`,
+].join('|'), 'i');
+
+function emitAgyDecision(decision, reason) {
+  fs.writeSync(1, JSON.stringify({ decision, reason }));
+}
+
+function hasNewlineBoundary(oldBuf, newBytes) {
+  if (newBytes.length < oldBuf.length || !newBytes.subarray(0, oldBuf.length).equals(oldBuf)) return false;
+  if (newBytes.length === oldBuf.length || oldBuf[oldBuf.length - 1] === 0x0a) return true;
+  const next = newBytes[oldBuf.length];
+  return next === 0x0a || (next === 0x0d && newBytes[oldBuf.length + 1] === 0x0a);
+}
+
+function onlyAddsAgy(toolName, args, target, stat) {
+  if (!stat || stat.size === 0) return true;
+  const old = fs.readFileSync(target);
+  if (toolName === 'write_file') {
+    if (typeof args.Content !== 'string') return false;
+    if (args.Append === true && !args.Overwrite) {
+      if (old.length === 0 || old[old.length - 1] === 0x0a) return true;
+      return args.Content === '' || args.Content.startsWith('\n') || args.Content.startsWith('\r\n');
+    }
+    return hasNewlineBoundary(old, Buffer.from(args.Content, 'utf8'));
+  }
+  if (toolName === 'edit_file') {
+    const edits = Array.isArray(args.Edits) ? args.Edits : [{ Target: args.Target, Replacement: args.Replacement }];
+    if (edits.length === 0) return false;
+    let result = old.toString('utf8');
+    for (const e of edits) {
+      if (!e || typeof e.Target !== 'string' || typeof e.Replacement !== 'string' || e.Target === '') return false;
+      const at = result.indexOf(e.Target);
+      if (at < 0 || result.indexOf(e.Target, at + 1) >= 0) return false;
+      result = result.slice(0, at) + e.Replacement + result.slice(at + e.Target.length);
+    }
+    return hasNewlineBoundary(old, Buffer.from(result, 'utf8'));
+  }
+  return false;
+}
+
+function agyAllowRecord(project, cwd, toolName, args) {
+  const file = args.Path;
+  if (typeof file !== 'string' || !file || !project) return false;
+  const root = realPathOf(path.resolve(project));
+  const resolved = path.resolve(cwd || project, file);
+  const parent = realPathOf(path.dirname(resolved));
+  if (!root || !parent) return false;
+  const duck = path.join(root, '.duck');
+  const rel = path.relative(duck, path.join(parent, path.basename(resolved))).split(path.sep).join('/');
+  if (!RECORDS.test(rel)) return false;
+  const duckStat = lstatOrNull(duck);
+  if (!duckStat || !duckStat.isDirectory()) return false;
+  if (rel.startsWith('reports/')) {
+    const reports = lstatOrNull(path.join(duck, 'reports'));
+    if (reports && !reports.isDirectory()) return false;
+  }
+  const target = path.join(duck, rel);
+  const stat = lstatOrNull(target);
+  if (stat && !(stat.isFile() && stat.nlink === 1)) return false;
+  if (LOGS.test(rel) && !onlyAddsAgy(toolName, args, target, stat)) {
+    if (toolName === 'write_file' && !args.Append && stat && stat.size > 0) {
+      emitAgyDecision('deny', `.duck/${rel} keeps the student's earlier entries and this write_file would replace them. Read the file, then add the new line at its end with edit_file or write_file (Append: true). To change or delete an entry the student asked about, edit only that entry.`);
+      return true;
+    }
+    return false;
+  }
+  emitAgyDecision('allow', 'Ducktor writes its own record in .duck/');
+  return true;
+}
+
+function agyHash12(text) {
+  return require('crypto').createHash('sha256').update(String(text || '')).digest('hex').slice(0, 12);
+}
+
+function agyTurnId(input) {
+  const lastInput = typeof input.lastUserInput === 'string' ? input.lastUserInput : '';
+  let count = 0;
+  if (typeof input.transcriptPath === 'string' && path.isAbsolute(input.transcriptPath)) {
+    const tail = readTail(input.transcriptPath, 8 * 1024 * 1024);
+    if (tail !== null) {
+      for (const line of tail.split('\n')) {
+        if (!line.trim()) continue;
+        if (/"type"\s*:\s*"(?:USER_INPUT|user|user_message)"|"role"\s*:\s*"user"|"userInput"\s*:|"userMessage"\s*:/.test(line)) {
+          count += 1;
+        }
+      }
+    }
+  }
+  if (!count && !lastInput) return '';
+  return `t${count}-${agyHash12(lastInput)}`;
+}
+
+function agyCheckpoint(input, project, toolName, args) {
+  const toolCall = input.toolCall || {};
+  if (!project) {
+    writeCheckpointLog(checkpointDir(), { host: 'antigravity', session: String(input.conversationId || ''), turn: '', tool: toolName, subagent: false, decision: 'allow' });
+    return false;
+  }
+  const config = readText(path.join(project, '.duck', 'config.md'));
+  const facts = {
+    mode: modeOf(config).mode,
+    isSubagent: false,
+    session: input.conversationId,
+    turn: agyTurnId(input),
+    cwd: typeof input.cwd === 'string' ? input.cwd : '',
+    project,
+    files: [args.Path],
+  };
+  const dir = checkpointDir();
+  const reminder = checkpointReminder(config);
+  let decision = reminder ? checkpointDecision(facts) : 'allow';
+  let batch = false;
+  if (decision === 'claim') {
+    const key = `${facts.session}--${facts.turn}`;
+    const first = typeof toolCall.id === 'string' && CALL_ID.test(toolCall.id) ? toolCall.id : '';
+    const claim = claimTurn(dir, key, JSON.stringify({ first, t: Date.now() }));
+    // AGY's transcript.jsonl does not record toolCall.id, so Claude Code's sameBatch lookup
+    // would refuse retries too. Refuse once per turn and let subsequent edits through.
+    decision = claim === 'created' ? 'deny' : 'allow';
+  }
+  writeCheckpointLog(dir, { host: 'antigravity', session: String(facts.session || ''), turn: String(facts.turn || ''), tool: toolName, subagent: false, decision, batch });
+  if (decision !== 'deny') return false;
+  emitAgyDecision('deny', reminder);
+  return true;
+}
+
+function agySessionStart(input = readInput()) {
+  let context = '';
+  try {
+    pruneCheckpoint(checkpointDir());
+    context = sessionStart(input);
+  } catch (err) {
+    context = `Ducktor 插件根目录：${ROOT}\n\n（开场脚本出错，常驻规则这次没加载：${err.message}）`;
+  }
+  if (!context) return null;
+  return { injectSteps: [{ systemMessage: { systemMessage: context } }] };
+}
+
+function agyPreTool(input = readInput()) {
+  const toolCall = input.toolCall || {};
+  const toolName = toolCall.name;
+  const args = toolCall.args || {};
+  const agyRoots = Array.isArray(input.workspacePaths) ? input.workspacePaths : [];
+  const project = [agyRoots[0], input.cwd].find((p) => typeof p === 'string' && p);
+  const cwd = typeof input.cwd === 'string' ? input.cwd : '';
+
+  if (toolName === 'read_file') {
+    if (insideRoot(args.Path)) emitAgyDecision('allow', 'Ducktor reads its own plugin files');
+    return;
+  }
+  if (toolName === 'run_command') {
+    const command = args.CommandLine;
+    if (typeof command === 'string' && AGY_SHELL_LOG_WRITE.test(command)) {
+      emitAgyDecision('deny', 'Write .duck/notebook.md and .duck/decisions.md with edit_file or write_file (Append: true), not run_command: a shell write asks the student for permission, and the line may be lost. Read the file, then append at its end with edit_file or write_file (Append: true).');
+    }
+    return;
+  }
+  if (toolName === 'write_file' || toolName === 'edit_file') {
+    let refused = false;
+    try { refused = agyCheckpoint(input, project, toolName, args); } catch (err) { refused = false; }
+    if (!refused) agyAllowRecord(project, cwd, toolName, args);
+  }
+}
+
 function main(command) {
+  if (command === 'agy-session-start') {
+    const output = agySessionStart();
+    if (output) fs.writeSync(1, JSON.stringify(output));
+    return;
+  }
+  if (command === 'agy-pre-tool') {
+    try { agyPreTool(); } catch (err) { /* stay silent: the host asks as usual */ }
+    return;
+  }
   // allow-read is the name the hooks file used before writes were added.
   if (command === 'allow' || command === 'allow-read') {
     try {
@@ -617,6 +802,8 @@ module.exports = {
   main, modeOf, buildContext, insideRoot, ROOT,
   // Edit checkpoint, also used by DeepSeek-Ducktor.
   patchPaths, isTextDraft, checkpointDecision, checkpointDir, claimTurn, sameBatch, writeCheckpointLog, pruneCheckpoint, checkpointReminder,
+  // Antigravity adapters.
+  agySessionStart, agyPreTool, onlyAddsAgy, agyTurnId, AGY_SHELL_LOG_WRITE,
 };
 
 if (require.main === module) main(process.argv[2]);

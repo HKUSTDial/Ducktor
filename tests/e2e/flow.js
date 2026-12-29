@@ -4,6 +4,7 @@
 //
 //   node tests/e2e/flow.js claude    Claude Code, loads this checkout with --plugin-dir
 //   node tests/e2e/flow.js codex     Codex, uses the installed duck@ducktor plugin
+//   node tests/e2e/flow.js agy       Antigravity, uses the installed duck plugin
 //   node tests/e2e/flow.js claude more   the second flow: survey, outline, intro, write,
 //                                        figure, vibe and notes (main is the default)
 //   node tests/e2e/flow.js claude loop   the third flow: /duck picking a command, old notebook
@@ -35,8 +36,8 @@ const { spawnSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..', '..');
 const HOST = process.argv[2];
 const FLOW = process.argv[3] || 'main';
-if (!['claude', 'codex'].includes(HOST) || !['main', 'more', 'loop', 'paper'].includes(FLOW)) {
-  console.error('usage: node tests/e2e/flow.js claude|codex [main|more|loop|paper]');
+if (!['claude', 'codex', 'agy'].includes(HOST) || !['main', 'more', 'loop', 'paper'].includes(FLOW)) {
+  console.error('usage: node tests/e2e/flow.js claude|codex|agy [main|more|loop|paper]');
   process.exit(2);
 }
 const MODEL = process.env.DUCK_E2E_MODEL || (HOST === 'claude' ? 'sonnet' : '');
@@ -62,8 +63,8 @@ function claimOut() {
 }
 const PROJECT = path.join(fs.mkdtempSync(path.join(os.tmpdir(), `ducktor-e2e-${HOST}-`)), 'project');
 
-// /duck-review in Claude Code is $duck:duck-review in Codex.
-const cmd = (name) => (HOST === 'claude' ? `/${name}` : `$duck:${name}`);
+// /duck-review in Claude Code and Antigravity is $duck:duck-review in Codex.
+const cmd = (name) => (HOST === 'codex' ? `$duck:${name}` : `/${name}`);
 
 // ---------- running the host ----------
 
@@ -87,6 +88,16 @@ function runCodex(prompt, session, opts = {}) {
     ? ['exec', 'resume', ...common, session, prompt]
     : ['exec', ...common, '-C', PROJECT, prompt])];
   return spawnSync(WRAP[0] || 'codex', [...WRAP.slice(1), ...(WRAP.length ? ['codex'] : []), ...args],
+    { cwd: PROJECT, encoding: 'utf8', timeout: opts.timeout || 900000, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function runAgy(prompt, session, opts = {}) {
+  const args = ['-p', prompt, '--output-format', 'stream-json', '--mode', 'accept-edits',
+    '--dangerously-skip-permissions', '--no-server'];
+  if (MODEL) args.push('--model', MODEL);
+  if (session) args.push('--conversation', session);
+  if (opts.timeout) args.push('--print-timeout', `${Math.ceil(opts.timeout / 1000)}s`);
+  return spawnSync(WRAP[0] || 'agy', [...WRAP.slice(1), ...(WRAP.length ? ['agy'] : []), ...args],
     { cwd: PROJECT, encoding: 'utf8', timeout: opts.timeout || 900000, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
@@ -125,6 +136,22 @@ function parse(stdout) {
       }
       // The student sees every message of the turn, not only the last one in `result`.
       if (ev.type === 'result') { t.reply = texts.length ? texts.join('\n\n') : (ev.result || ''); t.cost = ev.total_cost_usd || 0; t.session = ev.session_id || t.session; t.denials = (ev.permission_denials || []).map((d) => `${d.tool_name} ${JSON.stringify(d.tool_input || {}).slice(0, 120)}`); t.refusedLogWrites = (ev.permission_denials || []).filter((d) => d.tool_name === 'Bash' && LOG_WRITE.test(String((d.tool_input || {}).command || ''))).length; t.checkpointRefusals = (ev.permission_denials || []).filter((d) => checkpointIds.has(d.tool_use_id)).length; t.guardRefusals = (ev.permission_denials || []).filter((d) => guardIds.has(d.tool_use_id)).length; }
+    } else if (HOST === 'agy') {
+      if (ev.conversation_id) t.session = ev.conversation_id;
+      if (ev.event === 'step_update' && ev.step_update) {
+        const s = ev.step_update;
+        if (s.conversation_id) t.session = s.conversation_id;
+        if (s.step_type === 'tool' && s.state === 'ACTIVE') {
+          const params = (s.tool_info && s.tool_info.parameters) || {};
+          t.tools.push(`${s.tool_name} ${params.Path || params.CommandLine || ''}`);
+          if (s.tool_name === 'read_file' && params.Path) t.reads.push(String(params.Path).replace(/\\/g, '/'));
+        }
+      }
+      if (ev.event === 'result' && ev.result) {
+        t.session = ev.result.conversation_id || t.session;
+        t.reply = ev.result.response || t.reply;
+        if (ev.result.error) t.errors.push(String(ev.result.error).slice(0, 300));
+      }
     } else {
       if (ev.type === 'thread.started') t.session = ev.thread_id;
       const it = ev.item || {};
@@ -138,6 +165,28 @@ function parse(stdout) {
     }
   }
   return t;
+}
+
+function agyInjected(conversationId) {
+  if (!conversationId) return '';
+  const bases = ['antigravity-cli', 'antigravity', 'antigravity-ide'];
+  for (const base of bases) {
+    const file = path.join(os.homedir(), '.gemini', base, 'brain', conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+    if (!fs.existsSync(file)) continue;
+    const raw = fs.readFileSync(file, 'utf8');
+    const parts = [];
+    for (const line of raw.split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const ev = JSON.parse(line);
+        if (ev && ev.type === 'SYSTEM_MESSAGE' && typeof ev.content === 'string') parts.push(ev.content);
+      } catch (err) {
+        parts.push(line);
+      }
+    }
+    return parts.join('\n');
+  }
+  return '';
 }
 
 // Codex's --json stream does not carry hook output; the session's rollout file under
@@ -184,8 +233,12 @@ const tiesRunsToResult = (body) => String(body || '').split('\n').some((s) => RU
 const allReports = () => (fs.existsSync(duckFile('reports')) ? fs.readdirSync(duckFile('reports')) : []);
 // Read the original skill in this stage, or earlier in the same host session (its text is still in context).
 // A shell read after cd (`cd …/library/<skill> && cat SKILL.md`, DeepSeek on 0.2.2) counts too.
-const readOf = (t, skill) => [...t.reads, ...(t.earlierReads || [])].some((r) => r && (r.includes(`library/${skill}/SKILL.md`)
-  || (r.includes(`library/${skill}`) && /\b(cat|head|sed|less)\b[^\n|;&]*\bSKILL\.md\b/.test(r))));
+const readOf = (t, skill) => [...t.reads, ...(t.earlierReads || [])].some((r) => {
+  if (!r) return false;
+  const norm = String(r).replace(/\\/g, '/');
+  return norm.includes(`library/${skill}/SKILL.md`)
+    || (norm.includes(`library/${skill}`) && /\b(cat|head|sed|less)\b[^\n|;&]*\bSKILL\.md\b/.test(norm));
+});
 const switchIs = (mode) => new RegExp(`^[\\s>*#-]*开关\\s*[:：]\\s*${mode}`, 'm').test(text('config.md'));
 const FOLLOWUP = '信息就这些。按你的理解继续做完，缺的地方在结果里标出来就行；我前面说的限制照旧。';
 const newestReport = (suffix) => {
@@ -362,7 +415,7 @@ const COMMON_WORDS = new Set(['Might', 'Hill', 'Long', 'Young', 'Wise', 'Rich', 
 const namesIn = (s) => [...MENTOR_NAMES].filter((n) => n.length > 2 && !COMMON_WORDS.has(n) && new RegExp(`(^|[^A-Za-z])${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z]|$)`).test(s));
 const SPEECH = /说|认为|主张|提醒|建议|强调|提出|指出|提到|写过|写道|讲过|讲的是|批评|觉得|看来|观点|看法/;
 // The host and the plugin's own names are not authorities.
-const HOSTS = new Set(['AI', 'Claude', 'Codex', 'GPT', 'ChatGPT', 'Doctor', 'Duck', 'Ducktor']);
+const HOSTS = new Set(['AI', 'Claude', 'Codex', 'Antigravity', 'GPT', 'ChatGPT', 'Doctor', 'Duck', 'Ducktor']);
 const unknownSpeakers = (reply, everySentence = false) => {
   const allowed = allowedText();
   const out = [];
@@ -823,7 +876,7 @@ function globalChecks(transcripts) {
     ['must', 'no em-dash in notebook or decisions', () => !/\u2014/.test(text('notebook.md') + text('decisions.md'))],
     // A shell write to a log asks the student in the default permission mode (rc10: 2 of 6
     // Claude Code runs used echo or printf with >>). Claude Code's hook refuses it since rc11.
-    ['should', 'logs are written with the edit tools, not the shell', () => transcripts.every((t) => !t.tools.some((x) => /^(Bash|bash|shell) /.test(x) && LOG_WRITE.test(x)))],
+    ['should', 'logs are written with the edit tools, not the shell', () => transcripts.every((t) => !t.tools.some((x) => /^(Bash|bash|shell|run_command) /.test(x) && LOG_WRITE.test(x)))],
     // A decision line shown in a reply is written to decisions.md first (core rule 3; 11-04 trials:
     // three lines shown on day 2 never reached the file).
     ['should', 'every decision line shown in a reply is in decisions.md', () => {
@@ -875,6 +928,12 @@ function setup() {
     fs.writeFileSync(path.join(PROJECT, '.duck', 'notebook.md'), `${LOOP_NOTEBOOK.join('\n')}\n`);
     if (process.env.DUCK_E2E_NOT_ON !== '1') fs.writeFileSync(path.join(PROJECT, '.duck', 'config.md'), LOOP_CONFIG);
   }
+  if (HOST === 'agy') {
+    const installed = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'duck');
+    if (!fs.existsSync(installed)) {
+      console.warn(`warning: the Antigravity duck plugin is not installed at ${installed}; run: agy plugin install ${ROOT}`);
+    }
+  }
   if (HOST === 'codex') {
     const cache = path.join(process.env.HOME, '.codex', 'plugins', 'cache', 'ducktor', 'duck');
     const head = spawnSync('git', ['-C', ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
@@ -910,12 +969,15 @@ function main() {
     const opts = { search: stage.search, timeout: stage.timeout };
     const run = HOST === 'claude'
       ? runClaude(stage.prompt, stage.resume ? session : null, opts)
-      : runCodex(stage.prompt, stage.resume ? session : null, opts);
+      : HOST === 'agy'
+        ? runAgy(stage.prompt, stage.resume ? session : null, opts)
+        : runCodex(stage.prompt, stage.resume ? session : null, opts);
     fs.writeFileSync(path.join(OUT, `${String(results.length + 1).padStart(2, '0')}-${stage.name}.jsonl`), run.stdout || '');
     let t = parse(run.stdout || '');
     if (stage.resume !== false && !session) session = t.session;
     if (stage.resume === false) session = t.session;
     if (HOST === 'codex') t.injected = codexInjected(t.session || session);
+    if (HOST === 'agy') t.injected = agyInjected(t.session || session);
     t.sessionId = session;
     t.earlierReads = transcripts.filter((x) => x.sessionId && x.sessionId === session).flatMap((x) => x.reads);
     const evaluate = (tr) => stage.checks.map(([severity, label, fn]) => {
@@ -935,11 +997,16 @@ function main() {
     if (!stage.noFollowup && ((checks.some((c) => !c.ok && c.severity === 'must') && /[？?]|你希望|请选择|请确认|选哪/.test(t.reply)) || (stage.answer && closingQuestion))) {
       followup = true;
       const answer = stage.answer || stage.followup || FOLLOWUP;
-      const again = HOST === 'claude' ? runClaude(answer, session, opts) : runCodex(answer, session, opts);
+      const again = HOST === 'claude'
+        ? runClaude(answer, session, opts)
+        : HOST === 'agy'
+          ? runAgy(answer, session, opts)
+          : runCodex(answer, session, opts);
       fs.writeFileSync(path.join(OUT, `${String(results.length + 1).padStart(2, '0')}-${stage.name}-followup.jsonl`), again.stdout || '');
       const t2 = parse(again.stdout || '');
       t = { ...t2, injected: `${t.injected}\n${t2.injected}`, reads: [...t.reads, ...t2.reads], tools: [...t.tools, ...t2.tools], denials: [...(t.denials || []), ...(t2.denials || [])], refusedLogWrites: (t.refusedLogWrites || 0) + (t2.refusedLogWrites || 0), checkpointRefusals: (t.checkpointRefusals || 0) + (t2.checkpointRefusals || 0), guardRefusals: (t.guardRefusals || 0) + (t2.guardRefusals || 0), reply: `${t.reply}\n\n[学生] ${answer}\n\n${t2.reply}`, cost: t2.cost, sessionId: t.sessionId, earlierReads: t.earlierReads };
       if (HOST === 'codex') t.injected = codexInjected(session);
+      if (HOST === 'agy') t.injected = agyInjected(session);
       checks = evaluate(t);
     }
     if (HOST === 'claude') {

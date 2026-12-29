@@ -1,6 +1,6 @@
 # 安装
 
-要求：装了 Claude Code 或 Codex，外加 [Node.js](https://nodejs.org/) 18 以上（两条 hook 都用，不装任何依赖）。
+要求：装了 Claude Code、Codex 或 Antigravity，外加 [Node.js](https://nodejs.org/) 18 以上（hook 都用，不装任何依赖）。
 
 ## Claude Code
 
@@ -34,6 +34,18 @@ codex plugin add duck@ducktor
 - **更新**：`codex plugin marketplace upgrade ducktor`，再 `codex plugin add duck@ducktor`；hook 有改动时要在 `/hooks` 里重新信任。0.2.0 改了两条 hook 的命令，更新到 0.2.0 以后两条都要重新信任。0.2.5 把开场那条 hook 注入的长度上限调高到 5,000 token，更新到 0.2.5 以后要重新信任这一条。
 - **卸载**：`codex plugin remove duck@ducktor`，`codex plugin marketplace remove ducktor`。
 - **本地试改过的版本**：`codex plugin marketplace add <本仓库路径>`，再 `codex plugin add duck@ducktor`。Codex 会把整个目录拷进缓存，改了要重新 add。
+
+## Antigravity
+
+```
+agy plugin install <本仓库路径>
+```
+
+也可以装仓库地址（或本地克隆后传入路径）。装好后开新会话，敲 `/duck` 看菜单。
+
+- **查看状态**：`agy plugin list`（启用/停用用 `agy plugin enable duck`、`agy plugin disable duck`）。
+- **更新**：拉取最新代码后重跑 `agy plugin install <本仓库路径>`。Windows 上如果有其他 Antigravity 会话占着插件目录（报 `plugin is in use by another process`），先关掉那些会话再重装。
+- **卸载**：`agy plugin uninstall duck`。项目里的 `.duck/` 文件夹不会被删。
 
 ## 其他 agent
 

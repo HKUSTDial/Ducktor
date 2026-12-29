@@ -1,0 +1,23 @@
+{
+  "ducktor": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "node ./bin/duck.js agy-session-start",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "read_file|write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./bin/duck.js agy-pre-tool",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
